@@ -10,7 +10,7 @@ const TEST_USER = {
 const PACKAGES = [
   {
     paquete_id: 1,
-    nombre_producto: "Plan Via Rapida y Segura Particulares",
+    nombre_producto: "Plan Vía Rápida y Segura Particulares",
     descripcion: [
       {
         detalle: 1,
@@ -23,7 +23,7 @@ const PACKAGES = [
   },
   {
     paquete_id: 2,
-    nombre_producto: "Plan Via Rapida Empresarial",
+    nombre_producto: "Plan Vía Rápida y Segura Carga",
     descripcion: [
       {
         detalle: 1,
@@ -37,23 +37,6 @@ const PACKAGES = [
     ],
     valor: 350000,
     vigencia: 12,
-  },
-  {
-    paquete_id: 3,
-    nombre_producto: "Plan Via Rapida Premium",
-    descripcion: [
-      {
-        detalle: 1,
-        titulo: "Beneficios",
-        items: [
-          "Paso automático por peajes",
-          "Gestión en línea",
-          "Soporte prioritario 24/7",
-        ],
-      },
-    ],
-    valor: 220000,
-    vigencia: 24,
   },
 ];
 
