@@ -99,25 +99,41 @@ app.get("/api/via-rapida/listar-paquetes", requireAuth, (req, res) => {
   res.status(200).json({ paquetes: PACKAGES });
 });
 
+// Id autoincremental (en memoria) para simular el id generado por el proveedor.
+let nextRegistroId = 1;
+
 app.post("/api/via-rapida/registro-bro", requireAuth, (req, res) => {
   const body = req.body || {};
   const forceError = req.headers["x-mock-scenario"] === "error";
   const paqueteExiste = PACKAGES.some((p) => p.paquete_id === body.paquete_id);
 
+  const base = {
+    id: nextRegistroId++,
+    identificacion: body.identificacion ?? null,
+    nombres: body.nombres ?? null,
+    apellidos: body.apellidos ?? null,
+  };
+
   if (forceError || !paqueteExiste) {
     return res.status(200).json({
-      success: false,
-      message: "Error realizando el registro",
-      rawResponse: forceError
-        ? "Escenario de error forzado (header X-Mock-Scenario: error)"
-        : `paquete_id ${body.paquete_id} no existe en el catálogo`,
+      ...base,
+      mensajes: [
+        "ERROR",
+        "Error realizando el registro",
+        forceError
+          ? "Escenario de error forzado (header X-Mock-Scenario: error)"
+          : `paquete_id ${body.paquete_id} no existe en el catálogo`,
+      ],
     });
   }
 
   res.status(200).json({
-    success: true,
-    message: "Registro realizado correctamente",
-    rawResponse: "Respuesta original del proveedor (mock)",
+    ...base,
+    mensajes: [
+      "OK",
+      "Registro realizado correctamente",
+      "Respuesta original del proveedor",
+    ],
   });
 });
 

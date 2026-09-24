@@ -75,11 +75,23 @@ ejemplo.
 
 ### `POST /api/via-rapida/registro-bro`
 Protegido igual que el anterior (solo `Authorization: Bearer {token}`).
-Responde `200`:
-- `success: true` si `paquete_id` existe en el catálogo.
-- `success: false` si `paquete_id` no existe, **o** si se envía el header
-  `X-Mock-Scenario: error` para forzar el escenario de fallo en cualquier
-  prueba.
+Responde `200` con `id` (long autoincremental, en memoria), `identificacion`,
+`nombres` y `apellidos` tomados del request, y un arreglo `mensajes`:
+
+```json
+{
+  "id": 12,
+  "identificacion": "1049625159",
+  "nombres": "Yeison Daniel",
+  "apellidos": "Molina Monsalve",
+  "mensajes": ["OK", "Registro realizado correctamente", "Respuesta original del proveedor"]
+}
+```
+
+- `mensajes[0] = "OK"` si `paquete_id` existe en el catálogo.
+- `mensajes[0] = "ERROR"` (con el detalle en `mensajes[2]`) si `paquete_id`
+  no existe, **o** si se envía el header `X-Mock-Scenario: error` para forzar
+  el escenario de fallo en cualquier prueba.
 
 ### `POST /api/auth/logout`
 Endpoint no incluido en la especificación original; agregado al confirmarse
