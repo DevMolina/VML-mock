@@ -8,3 +8,6 @@ services:
     envVars:
       - key: JWT_SECRET
         generateValue: true
+      # Llave para /api/_mock/* y /api/_debug/*. Render la genera; copiarla al .env de qa/automation (MOCK_ADMIN_KEY)
+      - key: MOCK_ADMIN_KEY
+        generateValue: true

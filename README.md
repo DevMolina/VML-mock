@@ -118,6 +118,35 @@ headers/body/cookies mandó el cliente real en cada llamada.
 | Sesión cerrada/expirada | Llamar a `logout` y luego reusar el mismo `token` en un endpoint protegido |
 | Registro fallido | Header `X-Mock-Scenario: error`, o un `paquete_id` que no exista |
 
+## Escenarios de falla por tenant (pruebas de contingencia)
+
+Toda la API se sirve también bajo `/t/<tenant>/...`. Cada tenant tiene escenarios, contadores y registros propios, así que un servicio QA puede usar `https://<mock>/t/qa-ct` como `serviceUrl` y fallar a pedido **sin afectar** a quien usa la raíz (tenant `default`, comportamiento original).
+
+Control (requiere header `X-Mock-Admin-Key: <MOCK_ADMIN_KEY>` si la variable está definida):
+
+| Método | Ruta | Uso |
+|---|---|---|
+| `GET` | `/api/_mock/<tenant>` | Escenarios activos, llamadas por endpoint, registros recibidos y `registrosOkPorReferencia` (detecta inscripciones dobles) |
+| `PUT` | `/api/_mock/<tenant>/scenario` | `{ "registro": { "mode": "http500", "times": 2 }, "login": { "mode": "nocookie" } }` |
+| `POST` | `/api/_mock/<tenant>/reset` | Todo en `ok` y contadores en cero |
+
+Endpoints: `login`, `token`, `productos`, `registro`, `logout`. `times` = cuántas llamadas falla antes de volver a `ok` (sin `times`: falla siempre).
+
+| Modo | Efecto |
+|---|---|
+| `ok` | Normal |
+| `timeout` | Espera `delayMs` (65 s por defecto) y responde. En `registro`, **el registro se hace** antes de esperar: si el cliente reintenta, se ve la doble inscripción |
+| `slow` | Latencia de `delayMs` (5 s por defecto) |
+| `http500`, `http503`, `http400`, `http401` | Error HTTP |
+| `error200` | Solo `registro`: 200 con `mensajes: ["ERROR", ...]` |
+| `nocookie` | Solo `login`: 200 sin cookie `sessionId` |
+| `malformed` | 200 con cuerpo no JSON |
+| `drop` | Cierra la conexión sin responder |
+
+El registro de peticiones (`/api/_debug/requests`) ya no guarda contraseñas, tokens, cookies ni la llave, y exige la llave de administración.
+
+> En Render free tier el servicio "duerme" tras ~15 min sin tráfico y tarda en despertar. Antes de una corrida, llamar a `/health` hasta obtener 200; si no, la primera llamada del servicio puede fallar por timeout y parecer un caso de contingencia.
+
 ## Registro de peticiones entrantes (SQLite)
 
 Cada petición que llega al servidor (cualquier endpoint) se guarda en una
