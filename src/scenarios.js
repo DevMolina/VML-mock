@@ -21,7 +21,7 @@ const tenants = new Map();
 
 function newTenant() {
   return {
-    scenarios: Object.fromEntries(ENDPOINTS.map((e) => [e, { mode: "ok", times: null, delayMs: null }])),
+    scenarios: Object.fromEntries(ENDPOINTS.map((e) => [e, { mode: "ok", times: null, delayMs: null, after: 0 }])),
     calls: Object.fromEntries(ENDPOINTS.map((e) => [e, 0])),
     registrations: [],
     updatedAt: new Date().toISOString(),
@@ -38,7 +38,8 @@ function resetTenant(name) {
   return getTenant(name);
 }
 
-// body: { registro: { mode: "http500", times: 2, delayMs: 0 }, login: { mode: "ok" } }
+// body: { registro: { mode: "http500", times: 2, delayMs: 0 }, login: { mode: "http503", after: 1, times: 1 } }
+// after: llamadas que responden ok antes de empezar a fallar (p. ej. la falla en el 2.º login y no en el 1.º)
 function setScenarios(name, body) {
   const t = getTenant(name);
   const errors = [];
@@ -52,6 +53,7 @@ function setScenarios(name, body) {
       mode,
       times: Number.isInteger(cfg.times) && cfg.times > 0 ? cfg.times : null,
       delayMs: Number.isInteger(cfg.delayMs) && cfg.delayMs >= 0 ? cfg.delayMs : null,
+      after: Number.isInteger(cfg.after) && cfg.after > 0 ? cfg.after : 0,
     };
   }
   t.updatedAt = new Date().toISOString();
@@ -63,10 +65,14 @@ function takeScenario(name, endpoint) {
   const t = getTenant(name);
   t.calls[endpoint] += 1;
   const s = t.scenarios[endpoint];
+  if (s.after > 0) {
+    s.after -= 1;
+    return { mode: "ok", times: null, delayMs: null, after: 0 };
+  }
   const current = { ...s };
   if (s.mode !== "ok" && s.times !== null) {
     s.times -= 1;
-    if (s.times <= 0) t.scenarios[endpoint] = { mode: "ok", times: null, delayMs: null };
+    if (s.times <= 0) t.scenarios[endpoint] = { mode: "ok", times: null, delayMs: null, after: 0 };
   }
   return current;
 }

@@ -130,7 +130,7 @@ Control (requiere header `X-Mock-Admin-Key: <MOCK_ADMIN_KEY>` si la variable est
 | `PUT` | `/api/_mock/<tenant>/scenario` | `{ "registro": { "mode": "http500", "times": 2 }, "login": { "mode": "nocookie" } }` |
 | `POST` | `/api/_mock/<tenant>/reset` | Todo en `ok` y contadores en cero |
 
-Endpoints: `login`, `token`, `productos`, `registro`, `logout`. `times` = cuántas llamadas falla antes de volver a `ok` (sin `times`: falla siempre).
+Endpoints: `login`, `token`, `productos`, `registro`, `logout`. `times` = cuántas llamadas falla antes de volver a `ok` (sin `times`: falla siempre). `after` = cuántas llamadas responden `ok` antes de empezar a fallar (p. ej. `{ "login": { "mode": "http503", "after": 1, "times": 1 } }` deja pasar el 1.er login y hace fallar el 2.º).
 
 | Modo | Efecto |
 |---|---|
