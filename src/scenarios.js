@@ -2,7 +2,7 @@
 // Cada tenant es un prefijo de URL (/t/<tenant>/...) con su propio estado, así un servicio QA
 // puede apuntar a https://<mock>/t/qa-ct y forzar fallas sin afectar a quien usa la raíz (tenant "default").
 
-const ENDPOINTS = ["login", "token", "productos", "registro", "logout"];
+const ENDPOINTS = ["login", "token", "productos", "registro", "logout", "inactivar", "activar"];
 
 // ok           respuesta normal
 // timeout      espera delayMs (por defecto 65 s, mayor que el timeout del cliente) y luego responde normal
@@ -13,9 +13,12 @@ const ENDPOINTS = ["login", "token", "productos", "registro", "logout"];
 // http401      401 (credenciales / token rechazados)
 // error200     solo registro: 200 con mensajes ["ERROR", ...] (formato observado del proveedor)
 // nocookie     solo login: 200 sin cookie sessionId
+// dup400       solo registro: 400 "ya tiene un plan vigente" (cuerpo del contrato de Leoncy)
+// inactive400  solo registro: 400 "está inactivo para el paquete" (cuerpo del contrato de Leoncy)
+// success200false solo inactivar/activar: 200 con success=false
 // malformed    200 con cuerpo que no es JSON
 // drop         cierra la conexión sin responder
-const MODES = ["ok", "timeout", "slow", "http500", "http503", "http400", "http401", "error200", "nocookie", "malformed", "drop"];
+const MODES = ["ok", "timeout", "slow", "http500", "http503", "http400", "http401", "error200", "nocookie", "malformed", "drop", "dup400", "inactive400", "success200false"];
 
 const tenants = new Map();
 
@@ -24,6 +27,12 @@ function newTenant() {
     scenarios: Object.fromEntries(ENDPOINTS.map((e) => [e, { mode: "ok", times: null, delayMs: null, after: 0 }])),
     calls: Object.fromEntries(ENDPOINTS.map((e) => [e, 0])),
     registrations: [],
+    // Planes por identificación (solo tenants /t/<tenant>): { "<identificacion>": { id, paquete_id, estado, referencia, fecha_registro, fecha_inactivacion } }
+    planes: {},
+    // leoncyReal: registro responde 201 ["Cuenta de usuario creada"] y rechaza con 400 (contrato de Leoncy) a quien
+    // ya tiene plan vigente o está inactivo para el paquete. Apagado por defecto: los casos existentes no cambian.
+    config: { leoncyReal: false },
+    inactivations: [],
     updatedAt: new Date().toISOString(),
   };
 }
@@ -44,11 +53,18 @@ function setScenarios(name, body) {
   const t = getTenant(name);
   const errors = [];
   for (const [endpoint, cfg] of Object.entries(body || {})) {
+    if (endpoint === "config") {
+      if (cfg && typeof cfg.leoncyReal === "boolean") t.config.leoncyReal = cfg.leoncyReal;
+      else errors.push("config: se espera { leoncyReal: true|false }");
+      continue;
+    }
     if (!ENDPOINTS.includes(endpoint)) { errors.push(`endpoint desconocido: ${endpoint}`); continue; }
     const mode = (cfg && cfg.mode) || "ok";
     if (!MODES.includes(mode)) { errors.push(`modo desconocido: ${mode}`); continue; }
     if (mode === "error200" && endpoint !== "registro") { errors.push("error200 solo aplica a registro"); continue; }
     if (mode === "nocookie" && endpoint !== "login") { errors.push("nocookie solo aplica a login"); continue; }
+    if (["dup400", "inactive400"].includes(mode) && endpoint !== "registro") { errors.push(`${mode} solo aplica a registro`); continue; }
+    if (mode === "success200false" && !["inactivar", "activar"].includes(endpoint)) { errors.push("success200false solo aplica a inactivar/activar"); continue; }
     t.scenarios[endpoint] = {
       mode,
       times: Number.isInteger(cfg.times) && cfg.times > 0 ? cfg.times : null,
@@ -111,17 +127,55 @@ async function applyFailure(res, scenario) {
   }
 }
 
+const mask = (v) => (v === undefined || v === null || v === "" ? null : `***${String(v).slice(-4)}`);
+
+// Contrato de Leoncy (qa/swagger/swagger_leoncy.yaml, schema ViaRapida). No bloquea: solo informa qué no cumple.
+const REQUIRED = ["nombres", "apellidos", "tipoDocumento", "identificacion", "correo", "celular", "placa", "categoriaVehiculo", "referencia"];
+const CONTRACT_FIELDS = new Set([...REQUIRED, "fechaNacimiento", "ciudad", "nit", "fechaConstitucion", "paquete_id", "paquete_nombre"]);
+function contractIssues(body) {
+  const issues = [];
+  for (const k of REQUIRED) {
+    const v = body[k];
+    if (v === undefined || v === null || String(v).trim() === "" || String(v) === "null") issues.push(`${k} vacío`);
+    else if (typeof v !== "string") issues.push(`${k} no es string (${typeof v})`);
+  }
+  if (body.tipoDocumento !== undefined && !/^[A-Z]{2,4}$/.test(String(body.tipoDocumento))) issues.push(`tipoDocumento "${body.tipoDocumento}" no es sigla (CC, TI, NUIP, CE...)`);
+  if (body.categoriaVehiculo !== undefined && !["Livianos", "Pesados", "Motos"].includes(body.categoriaVehiculo)) issues.push(`categoriaVehiculo "${body.categoriaVehiculo}" fuera de Livianos/Pesados/Motos`);
+  if (body.paquete_id !== undefined && body.paquete_id !== null && !Number.isInteger(body.paquete_id)) issues.push("paquete_id no es entero");
+  return { issues, extra: Object.keys(body).filter((k) => !CONTRACT_FIELDS.has(k)) };
+}
+
 function recordRegistration(name, body, result) {
   const t = getTenant(name);
+  const c = contractIssues(body || {});
   t.registrations.push({
     at: new Date().toISOString(),
     referencia: body.referencia ?? null,
     paquete_id: body.paquete_id ?? body.paqueteId ?? null,
     // Solo los últimos 4 dígitos: el estado del mock es consultable por quien tenga la llave
-    identificacion: body.identificacion ? `***${String(body.identificacion).slice(-4)}` : null,
+    identificacion: mask(body.identificacion),
+    tipoDocumento: body.tipoDocumento ?? null,
+    categoriaVehiculo: body.categoriaVehiculo ?? null,
+    contrato: c.issues,
+    camposFueraDelContrato: c.extra,
     result,
   });
   if (t.registrations.length > 500) t.registrations.shift();
+}
+
+function recordInactivation(name, op, body, result, status) {
+  const t = getTenant(name);
+  t.inactivations.push({
+    at: new Date().toISOString(),
+    op,
+    identificacion: mask(body.identificacion),
+    tipoIdentificacion: typeof body.identificacion,
+    paquete_id: body.paquete_id ?? null,
+    placa: body.placa ? mask(body.placa) : null,
+    status,
+    result,
+  });
+  if (t.inactivations.length > 500) t.inactivations.shift();
 }
 
 function publicState(name) {
@@ -131,7 +185,8 @@ function publicState(name) {
     if (r.result !== "OK") continue;
     porReferencia[r.referencia] = (porReferencia[r.referencia] || 0) + 1;
   }
-  return { tenant: name, ...t, registrosOkPorReferencia: porReferencia };
+  const planes = Object.fromEntries(Object.entries(t.planes).map(([k, v]) => [mask(k), v]));
+  return { tenant: name, ...t, planes, registrosOkPorReferencia: porReferencia };
 }
 
-module.exports = { ENDPOINTS, MODES, getTenant, resetTenant, setScenarios, takeScenario, applyFailure, recordRegistration, publicState };
+module.exports = { ENDPOINTS, MODES, getTenant, resetTenant, setScenarios, takeScenario, applyFailure, recordRegistration, recordInactivation, contractIssues, publicState };

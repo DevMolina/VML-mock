@@ -18,6 +18,8 @@ const {
   takeScenario,
   applyFailure,
   recordRegistration,
+  recordInactivation,
+  getTenant,
   publicState,
 } = require("./src/scenarios");
 
@@ -136,16 +138,60 @@ api.get("/api/via-rapida/listar-paquetes", requireAuth, async (req, res) => {
 // Id autoincremental (en memoria) para simular el id generado por el proveedor.
 let nextRegistroId = 1;
 
+const today = () => new Date().toISOString().slice(0, 10);
+const inOneYear = () => { const d = new Date(); d.setFullYear(d.getFullYear() + 1); return d.toISOString().slice(0, 10); };
+
+// Guarda el plan del cliente (por identificación) para que inactivar/activar y el modo leoncyReal lo encuentren
+function savePlan(tenant, body, id) {
+  if (body.identificacion === undefined || body.identificacion === null) return;
+  getTenant(tenant).planes[String(body.identificacion)] = {
+    id, paquete_id: body.paquete_id ?? null, estado: "VIGENTE", referencia: body.referencia ?? null,
+    fecha_registro: new Date().toISOString(), fecha_inicio: today(), fecha_fin: inOneYear(), fecha_inactivacion: null,
+  };
+}
+
+// Cuerpos 400 del contrato de Leoncy (swagger_leoncy.yaml, registro-bro)
+function leoncyConflict(tenant, body) {
+  const plan = getTenant(tenant).planes[String(body.identificacion)];
+  if (!plan) return null;
+  if (plan.estado === "VIGENTE") {
+    return { result: "RECHAZO_PLAN_VIGENTE", body: {
+      success: false, message: `El cliente con identificación ${body.identificacion} ya tiene un plan vigente.`,
+      plan: { fecha_inicio: plan.fecha_inicio, fecha_fin: plan.fecha_fin },
+      registro: { id: plan.id, paquete_id: plan.paquete_id, fecha_registro: plan.fecha_registro },
+    } };
+  }
+  if (plan.estado === "INACTIVO" && plan.paquete_id === body.paquete_id) {
+    return { result: "RECHAZO_INACTIVO", body: {
+      success: false, message: `El cliente con identificación ${body.identificacion} está inactivo para el paquete ${body.paquete_id}.`,
+      inactivo: { id: plan.id, paquete_id: plan.paquete_id, fecha_inactivacion: plan.fecha_inactivacion },
+    } };
+  }
+  return null;
+}
+const dupBody = (b) => ({ success: false, message: `El cliente con identificación ${b.identificacion} ya tiene un plan vigente.`, plan: { fecha_inicio: today(), fecha_fin: inOneYear() }, registro: "No hay registro guardado anteriormente." });
+const inactiveBody = (b) => ({ success: false, message: `El cliente con identificación ${b.identificacion} está inactivo para el paquete ${b.paquete_id}.`, inactivo: { id: 0, paquete_id: b.paquete_id ?? null, fecha_inactivacion: new Date().toISOString() } });
+
 api.post("/api/via-rapida/registro-bro", requireAuth, async (req, res) => {
   const tenant = tenantOf(req);
   const body = req.body || {};
   const sc = takeScenario(tenant, "registro");
+  const real = getTenant(tenant).config.leoncyReal;
+  if (sc.mode === "dup400") { recordRegistration(tenant, body, "RECHAZO_PLAN_VIGENTE"); return res.status(400).json(dupBody(body)); }
+  if (sc.mode === "inactive400") { recordRegistration(tenant, body, "RECHAZO_INACTIVO"); return res.status(400).json(inactiveBody(body)); }
+  if (real) {
+    const c = leoncyConflict(tenant, body);
+    if (c) { recordRegistration(tenant, body, c.result); return res.status(400).json(c.body); }
+  }
   if (sc.mode === "timeout") {
     // El proveedor SÍ registra pero responde tarde: sirve para probar idempotencia (doble inscripción)
+    const id = nextRegistroId++;
     recordRegistration(tenant, body, "OK");
+    savePlan(tenant, body, id);
     await applyFailure(res, sc);
     if (res.headersSent || res.socket.destroyed) return;
-    return res.status(200).json({ id: nextRegistroId++, mensajes: ["OK", "Registro realizado (respuesta tardía)", "mock"] });
+    if (real) return res.status(201).json({ id, identificacion: body.identificacion ?? null, nombres: body.nombres ?? null, apellidos: body.apellidos ?? null, mensajes: ["Cuenta de usuario creada"] });
+    return res.status(200).json({ id, mensajes: ["OK", "Registro realizado (respuesta tardía)", "mock"] });
   }
   if (await applyFailure(res, sc)) {
     recordRegistration(tenant, body, sc.mode);
@@ -177,11 +223,48 @@ api.post("/api/via-rapida/registro-bro", requireAuth, async (req, res) => {
   }
 
   recordRegistration(tenant, body, "OK");
+  savePlan(tenant, body, base.id);
+  if (real) {
+    // Respuesta real de Leoncy (log del servicio 2026-12-15 11:10 y swagger): 201 Created
+    return res.status(201).json({ ...base, mensajes: ["Cuenta de usuario creada"] });
+  }
   res.status(200).json({
     ...base,
     mensajes: ["OK", "Registro realizado correctamente", "Respuesta original del proveedor"],
   });
 });
+
+// PUT inactivar-usuario / activar-usuario (contrato de Leoncy). identificacion es string en el contrato;
+// el mock acepta número o string y registra el tipo recibido (tipoIdentificacion) para evidenciarlo.
+function planToggle(op) {
+  const endpoint = op === "INACTIVAR" ? "inactivar" : "activar";
+  return async (req, res) => {
+    const tenant = tenantOf(req);
+    const body = req.body || {};
+    const sc = takeScenario(tenant, endpoint);
+    if (await applyFailure(res, sc)) { recordInactivation(tenant, op, body, sc.mode, res.statusCode); return; }
+    if (body.identificacion === undefined || body.identificacion === null || body.identificacion === "" || body.paquete_id === undefined || body.paquete_id === null) {
+      recordInactivation(tenant, op, body, "CAMPO_REQUERIDO", 400);
+      return res.status(400).json({ success: false, message: "El campo identificacion o paquete_id es requerido." });
+    }
+    if (sc.mode === "success200false") {
+      recordInactivation(tenant, op, body, "SUCCESS_FALSE", 200);
+      return res.status(200).json({ success: false, message: `No fue posible ${op === "INACTIVAR" ? "inactivar" : "activar"} el cliente (mock success=false)` });
+    }
+    const plan = getTenant(tenant).planes[String(body.identificacion)];
+    // El contrato no documenta la respuesta cuando el cliente no existe: el mock responde 400 (supuesto del mock)
+    if (!plan || plan.paquete_id !== body.paquete_id) {
+      recordInactivation(tenant, op, body, "SIN_REGISTRO", 400);
+      return res.status(400).json({ success: false, message: `No existe registro del cliente con identificacion ${body.identificacion} para el paquete ${body.paquete_id}.` });
+    }
+    plan.estado = op === "INACTIVAR" ? "INACTIVO" : "VIGENTE";
+    plan.fecha_inactivacion = op === "INACTIVAR" ? new Date().toISOString() : null;
+    recordInactivation(tenant, op, body, "OK", 200);
+    res.status(200).json({ success: true, message: `Cliente con identifiacion ${body.identificacion} ha sido ${op === "INACTIVAR" ? "INACTIVADO" : "ACTIVADO"} correctamente`, id: plan.id, paquete_id: plan.paquete_id });
+  };
+}
+api.put("/api/via-rapida/inactivar-usuario", requireAuth, planToggle("INACTIVAR"));
+api.put("/api/via-rapida/activar-usuario", requireAuth, planToggle("ACTIVAR"));
 
 app.use("/t/:tenant", api);
 app.use("/", api);

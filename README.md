@@ -130,7 +130,7 @@ Control (requiere header `X-Mock-Admin-Key: <MOCK_ADMIN_KEY>` si la variable est
 | `PUT` | `/api/_mock/<tenant>/scenario` | `{ "registro": { "mode": "http500", "times": 2 }, "login": { "mode": "nocookie" } }` |
 | `POST` | `/api/_mock/<tenant>/reset` | Todo en `ok` y contadores en cero |
 
-Endpoints: `login`, `token`, `productos`, `registro`, `logout`. `times` = cuántas llamadas falla antes de volver a `ok` (sin `times`: falla siempre). `after` = cuántas llamadas responden `ok` antes de empezar a fallar (p. ej. `{ "login": { "mode": "http503", "after": 1, "times": 1 } }` deja pasar el 1.er login y hace fallar el 2.º).
+Endpoints: `login`, `token`, `productos`, `registro`, `logout`, `inactivar`, `activar`. `times` = cuántas llamadas falla antes de volver a `ok` (sin `times`: falla siempre). `after` = cuántas llamadas responden `ok` antes de empezar a fallar (p. ej. `{ "login": { "mode": "http503", "after": 1, "times": 1 } }` deja pasar el 1.er login y hace fallar el 2.º).
 
 | Modo | Efecto |
 |---|---|
@@ -142,6 +142,17 @@ Endpoints: `login`, `token`, `productos`, `registro`, `logout`. `times` = cuánt
 | `nocookie` | Solo `login`: 200 sin cookie `sessionId` |
 | `malformed` | 200 con cuerpo no JSON |
 | `drop` | Cierra la conexión sin responder |
+| `dup400` | Solo `registro`: 400 "ya tiene un plan vigente" (cuerpo del contrato de Leoncy) |
+| `inactive400` | Solo `registro`: 400 "está inactivo para el paquete" (cuerpo del contrato de Leoncy) |
+| `success200false` | Solo `inactivar`/`activar`: 200 con `success: false` |
+
+### Planes, inactivación y modo "Leoncy real" (tenants)
+
+- Cada registro OK guarda el plan del cliente por `identificacion` (`planes` en `GET /api/_mock/<tenant>`, con la identificación enmascarada).
+- `PUT /api/via-rapida/inactivar-usuario` y `PUT /api/via-rapida/activar-usuario` (Bearer) siguen el contrato de Leoncy: 400 "El campo identificacion o paquete_id es requerido." si faltan; 200 `{ success, message, id, paquete_id }` si el plan existe. **Supuesto del mock**: si el cliente no tiene plan para ese paquete responde 400 (el contrato no lo documenta).
+- Cada llamada queda en `inactivations` con `tipoIdentificacion` (el contrato pide string; sirve para evidenciar si el cliente envía número).
+- `PUT /api/_mock/<tenant>/scenario` con `{ "config": { "leoncyReal": true } }`: el registro responde **201** `mensajes: ["Cuenta de usuario creada"]` (como Leoncy real) y rechaza con 400 del contrato a quien ya tiene plan vigente o está inactivo para el paquete. Apagado por defecto; `reset` lo apaga.
+- Cada registro guarda `contrato` (campos obligatorios vacíos, `tipoDocumento` que no es sigla, `categoriaVehiculo` fuera de Livianos/Pesados/Motos) y `camposFueraDelContrato`.
 
 El registro de peticiones (`/api/_debug/requests`) ya no guarda contraseñas, tokens, cookies ni la llave, y exige la llave de administración.
 
