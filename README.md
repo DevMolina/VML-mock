@@ -39,69 +39,86 @@ npm run dev
 }
 ```
 
+## Contrato real de Leoncy QA
+
+Desde el 2026-12-22 el mock responde como **Leoncy QA** (`qa-services.vmltechnologies.com`), según el sondeo directo de ese ambiente (`qa/automation/src/leoncy-probe.js` en OperationIntegrationVip, 62 llamadas). Las reglas están en `src/leoncy.js`, cada una con el sondeo que la confirma; lo que el sondeo no cubrió está marcado "supuesto del mock". El mismo sondeo, ejecutado contra este mock con `leoncyReal`, da las **mismas respuestas en los 62 casos** (código HTTP y cuerpo, salvo ids, fechas y datos generados).
+
+| | Siempre | Solo con `config.leoncyReal` (tenants) |
+|---|---|---|
+| Autenticación, paquetes, logout | Contrato real | — |
+| `inactivar-usuario` / `activar-usuario` | Contrato real | — |
+| `registro-bro` | 200 `["OK", ...]`, sin validar ni rechazar duplicados (comportamiento original, lo usa la suite CT) | Contrato real: validaciones, un plan vigente por placa, 201 |
+
 ## Endpoints
 
 ### `POST /api/auth/login`
-Valida el usuario de prueba. Si es correcto:
-- Crea una sesión en memoria (con un JWT ya asociado, válido 1 hora) y
-  devuelve la cookie `Set-Cookie: sessionId=<valor>`.
-- Devuelve solo el `user` documentado (sin token; el token se obtiene en el
-  siguiente paso).
+Valida el usuario de prueba. Si es correcto responde `200` con `user` (`id`, `nombre`, `email`, `admin`, `tokenId`) y la cookie `sessionId` (`Path=/`, vence en 1 día, `HttpOnly`, `SameSite=Lax`).
 
-Credenciales inválidas → `401`:
+Credenciales inválidas → `401` sin cookie:
 ```json
-{ "success": false, "message": "Credenciales inválidas" }
+{ "message": "Usuario o contraseña incorrectos" }
 ```
 
 ### `GET /api/auth/get-user-token`
-Requiere la cookie `sessionId` obtenida en el login. Devuelve el JWT asociado
-a esa sesión para usarlo como `Authorization: Bearer {token}` en los
-endpoints protegidos.
+Requiere la cookie `sessionId`. Devuelve `{ "token": "<JWT>" }`. El JWT trae los mismos claims que el real (`nombre`, `correo`, `admin`, `tokenId`, `iat`) y **no vence**.
 
-```json
-{ "token": "eyJhbGciOiJIUzI1NiIs..." }
-```
-
-Sin cookie o sesión inválida/expirada → `401`:
-```json
-{ "success": false, "message": "Sesión inválida o expirada" }
-```
+### Autorización de los endpoints de negocio
+Solo `Authorization: Bearer {token}` (la cookie no se reenvía).
+- Sin token → `403` `{ "auth": false, "message": "No se proporcionó token." }`
+- Token inválido → `401` `{ "auth": false, "message": "Token de usuario inválido o no registrado." }`
+- El token **sigue sirviendo después del logout**, como en Leoncy QA.
+- Cuerpo que no es JSON → `500` `{ "message": "Error interno del servidor" }`.
 
 ### `GET /api/via-rapida/listar-paquetes`
-Protegido: requiere `Authorization: Bearer {token}` de una sesión activa. La
-cookie `sessionId` **no** es necesaria en este endpoint (ajustado tras ver
-que el cliente real no la reenvía). Devuelve un catálogo de 3 paquetes de
-ejemplo.
+Catálogo real de Leoncy QA: 1 Particulares ($120.000), 2 Carga ($140.000), 3 Motos ($110.000), 12 meses (`src/data.js`).
 
-### `POST /api/via-rapida/registro-bro`
-Protegido igual que el anterior (solo `Authorization: Bearer {token}`).
-Responde `200` con `id` (long autoincremental, en memoria), `identificacion`,
-`nombres` y `apellidos` tomados del request, y un arreglo `mensajes`:
-
+### `POST /api/via-rapida/registro-bro` con `leoncyReal`
+Éxito → `201`:
 ```json
-{
-  "id": 12,
-  "identificacion": "1049625159",
-  "nombres": "Yeison Daniel",
-  "apellidos": "Molina Monsalve",
-  "mensajes": ["OK", "Registro realizado correctamente", "Respuesta original del proveedor"]
-}
+{ "id": 520, "identificacion": "1010101010", "nombres": "Nombre", "apellidos": "Apellido", "placa": "ABC123", "paquete_id": 1, "mensajes": ["Cuenta de usuario creada en BRO"] }
+```
+Validaciones → `400` con todos los errores:
+```json
+{ "message": "Errores de validación", "errors": [{ "field": "celular", "message": "El celular debe contener solo números (7 a 15 dígitos)" }] }
 ```
 
-- `mensajes[0] = "OK"` si `paquete_id` existe en el catálogo.
-- `mensajes[0] = "ERROR"` (con el detalle en `mensajes[2]`) si `paquete_id`
-  no existe, **o** si se envía el header `X-Mock-Scenario: error` para forzar
-  el escenario de fallo en cualquier prueba.
+| Campo | Regla de Leoncy QA |
+|---|---|
+| `nombres`, `apellidos`, `tipoDocumento`, `identificacion`, `correo`, `celular`, `fechaNacimiento`, `placa`, `categoriaVehiculo`, `referencia`, `paquete_id` | Obligatorios: vacío o `null` → "El campo 'X' es obligatorio" |
+| `tipoDocumento` | `CC`, `CE`, `NIT` aceptados; `1`, `PA`, `XX` rechazados ("El tipo de documento no es válido"). Otros tipos: supuesto del mock (rechazados) |
+| `identificacion` | Solo números, mínimo 6 dígitos; acepta ceros a la izquierda y número JSON |
+| `correo` | Formato de correo |
+| `celular` | Solo números, 7 a 15 dígitos (sin `+57`) |
+| `fechaNacimiento` | `YYYY-MM-DD` y fecha válida; obligatoria también con `NIT` |
+| `nit` (con `tipoDocumento: NIT`) | `900123456-1`: 6 a 10 dígitos, guion y dígito de verificación |
+| `placa` | `ABC123` o `ABC12A` (minúsculas aceptadas); con guion o de 7 caracteres → "Formato de placa inválido" |
+| `categoriaVehiculo`, `paquete_nombre`, `ciudad` | No se validan (acepta `"6"`, `"livianos"`, `"null"`) |
+| `paquete_id` | No se compara con el catálogo (acepta `999`) |
+| `referencia` | No se valida ni evita duplicados (acepta `"null"` y la misma referencia en otra placa) |
+
+Rechazos de negocio → `400`:
+- **Un plan vigente por placa**, sin importar identificación, paquete ni referencia: `{ "success": false, "message": "El vehículo con placa ABC123 ya tiene un plan vigente asociado a un paquete.", "plan": { "fecha_inicio": "...", "fecha_fin": "..." } }`. No devuelve la referencia.
+- **Cliente inactivado** que se vuelve a registrar al mismo paquete: `{ "success": false, "message": "El cliente con identificación X está inactivo para el paquete 1 y el vehiculo con placa ABC123.", "inactivo": { "placa", "id", "paquete_id", "fecha_inactivacion" } }`.
+
+Leoncy QA **nunca** respondió 2xx con un rechazo: el escenario `error200` (200 con `["ERROR"]`) se conserva solo como escenario forzado.
+
+### `POST /api/via-rapida/registro-bro` sin `leoncyReal`
+Comportamiento original: `200` con `mensajes: ["OK", "Registro realizado correctamente", ...]`, o `["ERROR", ...]` si `paquete_id` no está en el catálogo o con el header `X-Mock-Scenario: error`. No valida campos ni rechaza duplicados.
+
+### `PUT /api/via-rapida/inactivar-usuario` y `activar-usuario`
+Buscan el plan por `identificacion` (número o texto) + `placa` + `paquete_id`.
+
+| Caso | Respuesta |
+|---|---|
+| Falta `identificacion` o `paquete_id` | `400` `{ "message": "Errores de validación", "errors": [...] }` |
+| No hay registro para esa identificación, placa y paquete | `404` `{ "success": false, "message": "No se encontró un registro previo para el cliente con identificación X, placa Y y paquete_id Z." }` |
+| Inactivar | `200` `{ "success": true, "message": "Cliente con identifación X ha sido INACTIVADO exitosamente.", "id", "paquete_id" }` (con el error de ortografía de Leoncy) |
+| Inactivar uno ya inactivo | `200` `{ "success": true, "message": "Cliente con identificación X ya se encuentra INACTIVO.", ... }` |
+| Activar | `200` `{ "success": true, "message": "Cliente con placa Y ha sido ACTIVADO exitosamente." }` |
+| Activar uno ya activo | `404` `{ "success": false, "message": "Cliente con placa Y ya se encuentra ACTIVO." }` |
 
 ### `POST /api/auth/logout`
-Endpoint no incluido en la especificación original; agregado al confirmarse
-en tráfico real que la aplicación lo consume. Cierra la sesión de la cookie
-`sessionId` si está presente; si no lo está (como ocurre en el consumo real
-observado), responde éxito igualmente.
-
-```json
-{ "success": true, "message": "Sesión cerrada correctamente" }
-```
+Responde `200` `{ "success": true, "message": "Sesión cerrada correctamente" }` con o sin cookie. Cierra la cookie, pero el token emitido sigue válido.
 
 ### `GET /api/_debug/requests?limit=50`
 Devuelve las últimas peticiones registradas en la base de datos (ver
@@ -115,7 +132,6 @@ headers/body/cookies mandó el cliente real en cada llamada.
 | Login inválido | Enviar `email`/`password` distintos al usuario de prueba |
 | Token sin sesión | Llamar a `get-user-token` sin la cookie `sessionId` |
 | Sin autorización | Omitir o dañar el header `Authorization` en `listar-paquetes`/`registro-bro` |
-| Sesión cerrada/expirada | Llamar a `logout` y luego reusar el mismo `token` en un endpoint protegido |
 | Registro fallido | Header `X-Mock-Scenario: error`, o un `paquete_id` que no exista |
 
 ## Escenarios de falla por tenant (pruebas de contingencia)
@@ -138,21 +154,20 @@ Endpoints: `login`, `token`, `productos`, `registro`, `logout`, `inactivar`, `ac
 | `timeout` | Espera `delayMs` (65 s por defecto) y responde. En `registro`, **el registro se hace** antes de esperar: si el cliente reintenta, se ve la doble inscripción |
 | `slow` | Latencia de `delayMs` (5 s por defecto) |
 | `http500`, `http503`, `http400`, `http401` | Error HTTP |
-| `error200` | Solo `registro`: 200 con `mensajes: ["ERROR", ...]` |
+| `error200` | Solo `registro`: 200 con `mensajes: ["ERROR", ...]`. **No existe en Leoncy real** |
 | `nocookie` | Solo `login`: 200 sin cookie `sessionId` |
 | `malformed` | 200 con cuerpo no JSON |
 | `drop` | Cierra la conexión sin responder |
-| `dup400` | Solo `registro`: 400 "ya tiene un plan vigente" (cuerpo del contrato de Leoncy) |
-| `inactive400` | Solo `registro`: 400 "está inactivo para el paquete" (cuerpo del contrato de Leoncy) |
-| `success200false` | Solo `inactivar`/`activar`: 200 con `success: false` |
+| `dup400` | Solo `registro`: 400 "ya tiene un plan vigente" (cuerpo real de Leoncy) |
+| `inactive400` | Solo `registro`: 400 "está inactivo para el paquete" (cuerpo real de Leoncy) |
+| `success200false` | Solo `inactivar`/`activar`: 200 con `success: false`. **No existe en Leoncy real** (su rechazo es 404) |
 
-### Planes, inactivación y modo "Leoncy real" (tenants)
+### Planes y modo "Leoncy real" (tenants)
 
-- Cada registro OK guarda el plan del cliente por `identificacion` (`planes` en `GET /api/_mock/<tenant>`, con la identificación enmascarada).
-- `PUT /api/via-rapida/inactivar-usuario` y `PUT /api/via-rapida/activar-usuario` (Bearer) siguen el contrato de Leoncy: 400 "El campo identificacion o paquete_id es requerido." si faltan; 200 `{ success, message, id, paquete_id }` si el plan existe. **Supuesto del mock**: si el cliente no tiene plan para ese paquete responde 400 (el contrato no lo documenta).
-- Cada llamada queda en `inactivations` con `tipoIdentificacion` (el contrato pide string; sirve para evidenciar si el cliente envía número).
-- `PUT /api/_mock/<tenant>/scenario` con `{ "config": { "leoncyReal": true } }`: el registro responde **201** `mensajes: ["Cuenta de usuario creada"]` (como Leoncy real) y rechaza con 400 del contrato a quien ya tiene plan vigente o está inactivo para el paquete. Apagado por defecto; `reset` lo apaga.
-- Cada registro guarda `contrato` (campos obligatorios vacíos, `tipoDocumento` que no es sigla, `categoriaVehiculo` fuera de Livianos/Pesados/Motos) y `camposFueraDelContrato`.
+- Cada registro OK guarda el plan (`planes` en `GET /api/_mock/<tenant>`, con identificación y placa enmascaradas), con su estado `VIGENTE` o `INACTIVO`.
+- `PUT /api/_mock/<tenant>/scenario` con `{ "config": { "leoncyReal": true } }` activa el contrato real del registro (ver arriba). Apagado por defecto; `reset` lo apaga.
+- Con `leoncyReal` y `registro: timeout`, el registro se hace antes de esperar: el reintento del cliente recibe "ya tiene un plan vigente", como pasaría con Leoncy real.
+- Cada registro guarda `contrato` (lo que Leoncy real rechazaría de ese cuerpo) y `camposFueraDelContrato`. Cada inactivación guarda `tipoIdentificacion`.
 
 El registro de peticiones (`/api/_debug/requests`) ya no guarda contraseñas, tokens, cookies ni la llave, y exige la llave de administración.
 

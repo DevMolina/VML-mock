@@ -11,14 +11,16 @@ const ENDPOINTS = ["login", "token", "productos", "registro", "logout", "inactiv
 // http503      503 sin cuerpo
 // http400      400 de negocio con JSON de error
 // http401      401 (credenciales / token rechazados)
-// error200     solo registro: 200 con mensajes ["ERROR", ...] (formato observado del proveedor)
+// error200     solo registro: 200 con mensajes ["ERROR", ...]. NO observado en Leoncy real (sondeo 2026-12-22: todo rechazo es 4xx)
 // nocookie     solo login: 200 sin cookie sessionId
-// dup400       solo registro: 400 "ya tiene un plan vigente" (cuerpo del contrato de Leoncy)
-// inactive400  solo registro: 400 "está inactivo para el paquete" (cuerpo del contrato de Leoncy)
-// success200false solo inactivar/activar: 200 con success=false
+// dup400       solo registro: 400 "ya tiene un plan vigente" (cuerpo real de Leoncy, sondeo C-02)
+// inactive400  solo registro: 400 "está inactivo para el paquete" (cuerpo real de Leoncy, sondeo E-03)
+// success200false solo inactivar/activar: 200 con success=false. NO observado en Leoncy real (su rechazo es 404, sondeo E-06/E-07)
 // malformed    200 con cuerpo que no es JSON
 // drop         cierra la conexión sin responder
 const MODES = ["ok", "timeout", "slow", "http500", "http503", "http400", "http401", "error200", "nocookie", "malformed", "drop", "dup400", "inactive400", "success200false"];
+
+const { validateRegistro } = require("./leoncy");
 
 const tenants = new Map();
 
@@ -27,10 +29,12 @@ function newTenant() {
     scenarios: Object.fromEntries(ENDPOINTS.map((e) => [e, { mode: "ok", times: null, delayMs: null, after: 0 }])),
     calls: Object.fromEntries(ENDPOINTS.map((e) => [e, 0])),
     registrations: [],
-    // Planes por identificación (solo tenants /t/<tenant>): { "<identificacion>": { id, paquete_id, estado, referencia, fecha_registro, fecha_inactivacion } }
+    // Planes registrados: { "<id>": { id, broId, identificacion, placa, paquete_id, estado, referencia, fecha_registro, fecha_inicio, fecha_fin, fecha_inactivacion } }
     planes: {},
-    // leoncyReal: registro responde 201 ["Cuenta de usuario creada"] y rechaza con 400 (contrato de Leoncy) a quien
-    // ya tiene plan vigente o está inactivo para el paquete. Apagado por defecto: los casos existentes no cambian.
+    // leoncyReal: el registro aplica el contrato real de Leoncy QA (src/leoncy.js): validaciones con 400 "Errores de validación",
+    // un plan vigente por placa (400 "ya tiene un plan vigente"), 400 "inactivo para el paquete" y 201 "Cuenta de usuario creada en BRO".
+    // Apagado: el registro no valida ni rechaza duplicados (comportamiento original del mock, usado por la suite CT).
+    // Autenticación, paquetes e inactivar/activar siguen el contrato real siempre.
     config: { leoncyReal: false },
     inactivations: [],
     updatedAt: new Date().toISOString(),
@@ -129,19 +133,10 @@ async function applyFailure(res, scenario) {
 
 const mask = (v) => (v === undefined || v === null || v === "" ? null : `***${String(v).slice(-4)}`);
 
-// Contrato de Leoncy (qa/swagger/swagger_leoncy.yaml, schema ViaRapida). No bloquea: solo informa qué no cumple.
-const REQUIRED = ["nombres", "apellidos", "tipoDocumento", "identificacion", "correo", "celular", "placa", "categoriaVehiculo", "referencia"];
-const CONTRACT_FIELDS = new Set([...REQUIRED, "fechaNacimiento", "ciudad", "nit", "fechaConstitucion", "paquete_id", "paquete_nombre"]);
+// Lo que Leoncy real rechazaría de este cuerpo (src/leoncy.js) y los campos que su contrato no define. No bloquea: informa.
+const CONTRACT_FIELDS = new Set(["nombres", "apellidos", "tipoDocumento", "identificacion", "correo", "celular", "placa", "categoriaVehiculo", "referencia", "fechaNacimiento", "ciudad", "nit", "fechaConstitucion", "paquete_id", "paquete_nombre"]);
 function contractIssues(body) {
-  const issues = [];
-  for (const k of REQUIRED) {
-    const v = body[k];
-    if (v === undefined || v === null || String(v).trim() === "" || String(v) === "null") issues.push(`${k} vacío`);
-    else if (typeof v !== "string") issues.push(`${k} no es string (${typeof v})`);
-  }
-  if (body.tipoDocumento !== undefined && !/^[A-Z]{2,4}$/.test(String(body.tipoDocumento))) issues.push(`tipoDocumento "${body.tipoDocumento}" no es sigla (CC, TI, NUIP, CE...)`);
-  if (body.categoriaVehiculo !== undefined && !["Livianos", "Pesados", "Motos"].includes(body.categoriaVehiculo)) issues.push(`categoriaVehiculo "${body.categoriaVehiculo}" fuera de Livianos/Pesados/Motos`);
-  if (body.paquete_id !== undefined && body.paquete_id !== null && !Number.isInteger(body.paquete_id)) issues.push("paquete_id no es entero");
+  const issues = validateRegistro(body).map((e) => `${e.field}: ${e.message}`);
   return { issues, extra: Object.keys(body).filter((k) => !CONTRACT_FIELDS.has(k)) };
 }
 
@@ -185,7 +180,7 @@ function publicState(name) {
     if (r.result !== "OK") continue;
     porReferencia[r.referencia] = (porReferencia[r.referencia] || 0) + 1;
   }
-  const planes = Object.fromEntries(Object.entries(t.planes).map(([k, v]) => [mask(k), v]));
+  const planes = Object.fromEntries(Object.entries(t.planes).map(([k, v]) => [k, { ...v, identificacion: mask(v.identificacion), placa: mask(v.placa) }]));
   return { tenant: name, ...t, planes, registrosOkPorReferencia: porReferencia };
 }
 
