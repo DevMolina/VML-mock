@@ -160,9 +160,12 @@ function leoncyConflict(tenant, body) {
   const plans = plansByPlaca(tenant, body.placa);
   const vigente = plans.find((p) => p.estado === "VIGENTE");
   if (vigente) return { result: "RECHAZO_PLAN_VIGENTE", body: L.planVigente(body.placa, vigente) };
-  // Supuesto del mock: un vehículo inactivo para OTRO paquete se puede registrar (no se probó)
-  const inactivo = plans.find((p) => p.estado === "INACTIVO" && Number(p.paquete_id) === Number(body.paquete_id));
-  if (inactivo) return { result: "RECHAZO_INACTIVO", body: L.inactivoParaPaquete(body, inactivo) };
+  // Leoncy QA, sondeo G (2026-12-23): mismo cliente y paquete → "está inactivo" (G-03); otro paquete u otra
+  // identificación con la placa → "ya tiene un plan vigente" (G-04, G-05): la placa queda bloqueada tras cancelar
+  const inactivos = plans.filter((p) => p.estado === "INACTIVO");
+  const mismo = inactivos.find((p) => Number(p.paquete_id) === Number(body.paquete_id) && String(p.identificacion) === String(body.identificacion));
+  if (mismo) return { result: "RECHAZO_INACTIVO", body: L.inactivoParaPaquete(body, mismo) };
+  if (inactivos.length) return { result: "RECHAZO_PLAN_VIGENTE", body: L.planVigente(body.placa, inactivos[0]) };
   return null;
 }
 // Escenarios forzados dup400 / inactive400: mismos cuerpos reales sin necesidad de un plan previo
