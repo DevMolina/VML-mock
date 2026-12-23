@@ -9,7 +9,8 @@
 const REQUIRED = ["nombres", "apellidos", "tipoDocumento", "identificacion", "correo", "celular", "fechaNacimiento", "ciudad", "placa", "categoriaVehiculo", "referencia", "paquete_id", "paquete_nombre"];
 // ciudad: letras (con tildes y ñ) y espacios. "Bogotá", "Santa Marta", "Cañasgordas", "bogota", "B" y el texto "null" se aceptan;
 // "11001" (número o texto), "Bogota1", "Bogota D.C.", "Bogota-Cundinamarca" y "Bogota, Cundinamarca" no (F-ciudad-*)
-const CIUDAD = /^[\p{L} ]+$/u;
+// Salto de línea aceptado (F-ciudad-CAT-SALTO, "DON \nMATIAS" → 201): espacios en blanco en general
+const CIUDAD = /^[\p{L}\s]+$/u;
 // Más de 255 caracteres: la BD de Leoncy falla con 500 (F-ciudad-L255 → 201, F-ciudad-L256 → 500)
 const CIUDAD_MAX = 255;
 // Aceptados: CC (C-01), CE (D-14), NIT (D-33 solo falla por nit y fecha). Rechazados: "1" (D-13), "PA" (D-15), "XX" (D-16).
