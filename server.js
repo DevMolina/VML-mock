@@ -179,6 +179,8 @@ api.post("/api/via-rapida/registro-bro", requireAuth, async (req, res) => {
   if (real) {
     const errors = L.validateRegistro(body);
     if (errors.length) { recordRegistration(tenant, body, "RECHAZO_VALIDACION"); return res.status(400).json(L.validationBody(errors)); }
+    const largo = L.datoMuyLargo(body);
+    if (largo) { recordRegistration(tenant, body, "ERROR_500_DATO_LARGO"); return res.status(500).json(largo); }
     const c = leoncyConflict(tenant, body);
     if (c) { recordRegistration(tenant, body, c.result); return res.status(400).json(c.body); }
   }

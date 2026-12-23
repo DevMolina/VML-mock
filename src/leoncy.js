@@ -1,10 +1,17 @@
 // Contrato REAL de Leoncy QA (qa-services.vmltechnologies.com), observado con el sondeo del 2026-12-22
-// (qa/automation/src/leoncy-probe.js en OperationIntegrationVip, 62 llamadas). Cada regla cita el sondeo que la confirma.
+// y la matriz de vacíos del 2026-12-23 (grupo F) (qa/automation/src/leoncy-probe.js en OperationIntegrationVip, 142 llamadas). Cada regla cita el sondeo que la confirma.
 // Lo que el sondeo no cubrió está marcado "supuesto del mock".
 
 // ---------------- Registro: validaciones (400 "Errores de validación") ----------------
 // Orden de los errores como los devuelve Leoncy (D-15: tipoDocumento antes que identificacion; D-33: fechaNacimiento antes que nit)
-const REQUIRED = ["nombres", "apellidos", "tipoDocumento", "identificacion", "correo", "celular", "fechaNacimiento", "placa", "categoriaVehiculo", "referencia", "paquete_id"];
+// ciudad y paquete_nombre son obligatorios (F-ciudad-*, F-paquete_nombre-*: null, ausente, "" y espacios → 400). nit y fechaConstitucion no (F-nit-*, F-fechaConstitucion-*).
+// Supuesto del mock: la posición de ciudad y paquete_nombre en la lista (el sondeo cambia un campo a la vez)
+const REQUIRED = ["nombres", "apellidos", "tipoDocumento", "identificacion", "correo", "celular", "fechaNacimiento", "ciudad", "placa", "categoriaVehiculo", "referencia", "paquete_id", "paquete_nombre"];
+// ciudad: letras (con tildes y ñ) y espacios. "Bogotá", "Santa Marta", "Cañasgordas", "bogota", "B" y el texto "null" se aceptan;
+// "11001" (número o texto), "Bogota1", "Bogota D.C.", "Bogota-Cundinamarca" y "Bogota, Cundinamarca" no (F-ciudad-*)
+const CIUDAD = /^[\p{L} ]+$/u;
+// Más de 255 caracteres: la BD de Leoncy falla con 500 (F-ciudad-L255 → 201, F-ciudad-L256 → 500)
+const CIUDAD_MAX = 255;
 // Aceptados: CC (C-01), CE (D-14), NIT (D-33 solo falla por nit y fecha). Rechazados: "1" (D-13), "PA" (D-15), "XX" (D-16).
 // Supuesto del mock: TI, NUIP y otros no se probaron; se rechazan hasta confirmarlos.
 const TIPOS_DOCUMENTO = ["CC", "CE", "NIT"];
@@ -39,6 +46,9 @@ function validateRegistro(body) {
           errors.push({ field: f, message: "La fecha de nacimiento debe ser YYYY-MM-DD y debe ser una fecha válida" });
         }
         break;
+      case "ciudad":
+        if (!CIUDAD.test(v)) errors.push({ field: f, message: "La ciudad solo debe contener letras" });
+        break;
       case "placa":
         // ABC123 (C-01), moto ABC12A (D-23) y minúsculas (D-24) se aceptan; guion (D-25) y 7 caracteres (D-26) no
         if (!/^[A-Za-z]{3}\d{2}[A-Za-z0-9]$/.test(v)) errors.push({ field: f, message: "Formato de placa inválido" });
@@ -58,6 +68,12 @@ function validateRegistro(body) {
 }
 
 const validationBody = (errors) => ({ message: "Errores de validación", errors });
+
+// 500 de Leoncy cuando ciudad supera la columna (F-ciudad-L256). Se evalúa después de las validaciones (supuesto del mock)
+const datoMuyLargo = (body) => {
+  const c = body && body.ciudad;
+  return typeof c === "string" && c.length > CIUDAD_MAX ? { message: "Error en el proceso de registro", error: "Data too long for column 'ciudad' at row 1" } : null;
+};
 
 // ---------------- Registro: respuestas ----------------
 // 201 (C-01). identificacion vuelve con el mismo tipo que llegó (D-18: número → número)
@@ -107,6 +123,6 @@ const AUTH = {
 };
 
 module.exports = {
-  TIPOS_DOCUMENTO, validateRegistro, validationBody, registroOk, planVigente, inactivoParaPaquete,
+  TIPOS_DOCUMENTO, validateRegistro, validationBody, datoMuyLargo, registroOk, planVigente, inactivoParaPaquete,
   validateToggle, sinRegistro, inactivado, yaInactivo, activado, yaActivo, AUTH,
 };
