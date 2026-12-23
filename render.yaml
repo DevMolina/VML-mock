@@ -11,3 +11,9 @@ services:
       # Llave para /api/_mock/* y /api/_debug/*. Render la genera; copiarla al .env de qa/automation (MOCK_ADMIN_KEY)
       - key: MOCK_ADMIN_KEY
         generateValue: true
+      # Usuario y clave del login del mock (no los de Leoncy QA). Iguales a MOCK_USER / MOCK_PASSWORD del .env
+      # de qa/automation y a lo guardado con setCredentials en el servicio del simulador.
+      - key: MOCK_LOGIN_EMAIL
+        sync: false
+      - key: MOCK_LOGIN_PASSWORD
+        sync: false

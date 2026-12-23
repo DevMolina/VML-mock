@@ -1,8 +1,11 @@
 const TEST_USER = {
   id: 8,
   nombre: "ViaRapida",
-  email: "viarapidapruebas@peajes.com",
-  password: "123456789",
+  // Credenciales del login del mock. No son las de Leoncy QA: se configuran en Render (MOCK_LOGIN_EMAIL y
+  // MOCK_LOGIN_PASSWORD) y deben coincidir con las que tiene guardadas el servicio del simulador en Vía Rápida
+  // (setCredentials). Los valores por defecto son ficticios, solo para correr el mock en local.
+  email: process.env.MOCK_LOGIN_EMAIL || "usuario.mock@example.com",
+  password: process.env.MOCK_LOGIN_PASSWORD || "clave-mock-local",
   admin: false,
   tokenId: 10,
 };

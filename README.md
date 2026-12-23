@@ -32,12 +32,16 @@ npm run dev
 
 ## Usuario de prueba
 
-```json
-{
-  "email": "viarapidapruebas@peajes.com",
-  "password": "123456789"
-}
-```
+El login del mock acepta un solo usuario, que se configura con variables de entorno (en Render, en
+*Environment*). No uses las credenciales reales de Leoncy QA: el repositorio es público.
+
+| Variable | Valor por defecto (solo local) |
+|---|---|
+| `MOCK_LOGIN_EMAIL` | `usuario.mock@example.com` |
+| `MOCK_LOGIN_PASSWORD` | `clave-mock-local` |
+
+Deben coincidir con el usuario y la clave que tiene guardados el servicio del simulador en Vía Rápida
+(`setCredentials`) y con `MOCK_USER` / `MOCK_PASSWORD` del `.env` de la suite.
 
 ## Contrato real de Leoncy QA
 
